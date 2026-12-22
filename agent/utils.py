@@ -62,8 +62,49 @@ def to_bytes(size_str: str) -> float:
             return float(size_str.replace(suffix, "").strip()) * factor
     return 0
 
+import os
+import secrets
+import subprocess
+from urllib.parse import urlparse
+
 
 def download_file(url, prefix):
+    """Download file locally under path prefix using wget with retries and timeouts."""
+    basename = os.path.basename(urlparse(url).path)
+    ext = ""
+    for known in (".sql.gz", ".tar.gz", ".tgz", ".sql", ".gz", ".tar"):
+        if basename.endswith(known):
+            ext = known
+            break
+    if ext and not all(c.isalnum() or c in "._-" for c in ext):
+        ext = ""
+
+    filename = secrets.token_urlsafe(16) + ext
+    local_filename = os.path.join(prefix, filename)
+    part_filename = local_filename + ".part"
+
+    cmd = [ "wget", "-c", "--tries=8", "--retry-connrefused", "--waitretry=3",
+        "--timeout=60", "--server-response", "-O", part_filename, url]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"wget failed (exit={proc.returncode}) for {url}\n"
+                f"stderr: {proc.stderr.strip()}"
+            )
+
+        if not os.path.exists(part_filename) or os.path.getsize(part_filename) == 0:
+            raise RuntimeError(f"wget produced an empty file for {url}")
+
+        os.replace(part_filename, local_filename)
+    except Exception:
+        if os.path.exists(part_filename):
+            os.remove(part_filename)
+        raise
+
+    return local_filename
+
+def download_file_old(url, prefix):
     """Download file locally under path prefix and return local path"""
     basename = os.path.basename(urlparse(url).path)
     ext = ""
